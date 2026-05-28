@@ -15,6 +15,7 @@ ENV/
 
 # Logs
 *.log
+*.xlsx
 downloaded_log.txt
 failed_log.txt
 
