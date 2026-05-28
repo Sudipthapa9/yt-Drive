@@ -1,0 +1,6 @@
+# Format:
+# youtube_url>>>filename_without_extension
+#
+# Lines beginning with # are ignored.
+
+https://www.youtube.com/watch?v=dQw4w9WgXcQ>>>example-video-name
