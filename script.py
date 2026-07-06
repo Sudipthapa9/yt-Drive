@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.exceptions import InvalidFileException
 
 # ─────────────────────────────────────────────────────────────
 # CONFIG  –  edit these as needed
@@ -80,9 +81,7 @@ def _style_header(cell: object) -> None:
     )
 
 
-def init_excel() -> None:
-    if EXCEL_FILE.exists():
-        return
+def _create_excel_workbook(path: Path) -> None:
     wb = Workbook()
     ws = wb.active
     ws.title = "Video Log"
@@ -92,8 +91,53 @@ def init_excel() -> None:
         ws.column_dimensions[get_column_letter(col)].width = COL_WIDTHS[col - 1]
     ws.row_dimensions[1].height = 22
     ws.freeze_panes = "A2"
-    wb.save(EXCEL_FILE)
-    log.info(f"📊 Created {EXCEL_FILE}")
+    wb.save(path)
+    log.info(f"📊 Created {path}")
+
+
+def _recover_excel_path(exc: Exception) -> Path:
+    backup_path = EXCEL_FILE.with_suffix(
+        f"{EXCEL_FILE.suffix}.corrupt-{datetime.now():%Y%m%d%H%M%S}"
+    )
+    try:
+        if EXCEL_FILE.exists():
+            EXCEL_FILE.replace(backup_path)
+        log.warning(f"⚠ Excel workbook was invalid; recreated it. Backup: {backup_path} ({exc})")
+        return EXCEL_FILE
+    except PermissionError as lock_error:
+        recovered_path = EXCEL_FILE.with_name(f"{EXCEL_FILE.stem}.recovered{EXCEL_FILE.suffix}")
+        log.warning(
+            f"⚠ Excel workbook is locked by another process; using a fresh recovery file. "
+            f"{recovered_path} ({lock_error})"
+        )
+        return recovered_path
+
+
+def _load_excel_workbook():
+    global EXCEL_FILE
+
+    if not EXCEL_FILE.exists():
+        _create_excel_workbook(EXCEL_FILE)
+        return load_workbook(EXCEL_FILE)
+
+    try:
+        return load_workbook(EXCEL_FILE)
+    except (InvalidFileException, KeyError, OSError, ValueError, Exception) as exc:
+        EXCEL_FILE = _recover_excel_path(exc)
+        _create_excel_workbook(EXCEL_FILE)
+        return load_workbook(EXCEL_FILE)
+
+
+def init_excel() -> None:
+    global EXCEL_FILE
+
+    if EXCEL_FILE.exists():
+        try:
+            load_workbook(EXCEL_FILE)
+            return
+        except (InvalidFileException, KeyError, OSError, ValueError, Exception) as exc:
+            EXCEL_FILE = _recover_excel_path(exc)
+    _create_excel_workbook(EXCEL_FILE)
 
 
 def _refresh_summary(ws: object) -> None:
@@ -120,7 +164,7 @@ def _refresh_summary(ws: object) -> None:
 
 def log_to_excel(name: str, url: str, status: str) -> None:
     with _excel_lock:
-        wb = load_workbook(EXCEL_FILE)
+        wb = _load_excel_workbook()
         ws = wb.active
 
         last = ws.max_row
@@ -227,6 +271,7 @@ def download_video(url: str, name: str) -> tuple:
         sys.executable, "-m", "yt_dlp",
         "--no-playlist",
         "--no-colors",
+        "--no-update",
         "--retries",              "3",
         "--fragment-retries",     "3",
         "--concurrent-fragments", "8",
