@@ -260,8 +260,24 @@ def parse_input(path: Path) -> list:
 # DOWNLOAD
 # ─────────────────────────────────────────────────────────────
 def _safe_name(name: str) -> str:
-    """Strip characters illegal in Windows filenames."""
-    return "".join(c if c.isalnum() or c in " ._-()" else "_" for c in name)
+    """Build a Windows-safe filename from a YouTube title."""
+    cleaned = []
+    for c in name:
+        if c.isalnum() or c in " ._-()":
+            cleaned.append(c)
+        else:
+            cleaned.append("_")
+
+    safe = "".join(cleaned).strip()
+    if not safe:
+        safe = "video"
+
+    # Keep the filename below common Windows path limits while preserving the title.
+    max_name_length = 180
+    if len(safe) > max_name_length:
+        safe = safe[: max_name_length].rstrip(" ._")
+
+    return safe
 
 
 def download_video(url: str, name: str) -> tuple:
